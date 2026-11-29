@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/km-tr/worktree-link/compare/v0.1.7...v0.1.8) - 2026-11-29
+
+### Other
+
+- *(deps)* update dependency lefthook to v2.2.4 ([#33](https://github.com/km-tr/worktree-link/pull/33))
+
 ## [0.1.7](https://github.com/km-tr/worktree-link/compare/v0.1.6...v0.1.7) - 2026-11-28
 
 ### Other
