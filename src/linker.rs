@@ -119,7 +119,9 @@ pub fn create_link(
             remove_entry(target_path)
                 .with_context(|| format!("Failed to remove: {}", target_path.display()))?;
             create_parent_dirs(target_path)?;
-            symlink(source_path, target_path)?;
+            if !symlink(source_path, target_path)? {
+                return Ok(already_linked(target_path));
+            }
         }
 
         if dry_run {
@@ -145,7 +147,9 @@ pub fn create_link(
 
     if !dry_run {
         create_parent_dirs(target_path)?;
-        symlink(source_path, target_path)?;
+        if !symlink(source_path, target_path)? {
+            return Ok(already_linked(target_path));
+        }
     }
 
     if dry_run {
@@ -385,19 +389,38 @@ fn remove_entry(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn already_linked(target: &Path) -> LinkAction {
+    info!("already linked: {}", target.display());
+    LinkAction::Skipped {
+        target: target.to_path_buf(),
+        reason: "already linked".into(),
+    }
+}
+
+/// Returns `Ok(false)` when `target` already is a symlink to `source`
 #[cfg(unix)]
-fn symlink(source: &Path, target: &Path) -> Result<()> {
-    std::os::unix::fs::symlink(source, target).with_context(|| {
-        format!(
-            "Failed to create symlink: {} -> {}",
-            target.display(),
-            source.display()
-        )
-    })
+fn symlink(source: &Path, target: &Path) -> Result<bool> {
+    match std::os::unix::fs::symlink(source, target) {
+        Ok(()) => Ok(true),
+        // Another wtl run (e.g. a concurrent setup hook) can create the same link after our exists() check
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::read_link(target).is_ok_and(|dest| dest == source) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "Failed to create symlink: {} -> {}",
+                target.display(),
+                source.display()
+            )
+        }),
+    }
 }
 
 #[cfg(not(unix))]
-fn symlink(source: &Path, target: &Path) -> Result<()> {
+fn symlink(source: &Path, target: &Path) -> Result<bool> {
     anyhow::bail!("Symlink creation is only supported on Unix systems")
 }
 
@@ -431,6 +454,30 @@ mod tests {
         let resolved = canonicalize_with_ancestor_fallback(&dangling);
         let canonical_real = fs::canonicalize(&real).expect("failed to canonicalize real dir");
         assert_eq!(resolved, canonical_real.join("missing").join("child"));
+
+        fs::remove_dir_all(&root).expect("failed to cleanup temp dir");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_skips_only_existing_link_to_same_source() {
+        let root = unique_temp_dir();
+        let source = root.join("source");
+        let other = root.join("other");
+        fs::write(&source, "").unwrap();
+        fs::write(&other, "").unwrap();
+
+        let same = root.join("same");
+        std::os::unix::fs::symlink(&source, &same).unwrap();
+        assert!(!symlink(&source, &same).unwrap());
+
+        let different = root.join("different");
+        std::os::unix::fs::symlink(&other, &different).unwrap();
+        assert!(symlink(&source, &different).is_err());
+
+        let file = root.join("file");
+        fs::write(&file, "").unwrap();
+        assert!(symlink(&source, &file).is_err());
 
         fs::remove_dir_all(&root).expect("failed to cleanup temp dir");
     }
